@@ -1332,6 +1332,61 @@ html:has(#qv-cinema[open]) {overflow:hidden;}
   start.removeAttribute("target");
   start.setAttribute("aria-haspopup","dialog");
   start.setAttribute("aria-label","Play Quantum Voyage 2026, 3 minutes 30 seconds");
+  // The film includes its own English captions. Request an empty YouTube
+  // track once at startup, without fighting later choices made with CC.
+  let player=null;
+  let apiRequested=false;
+  function connectCaptionDefault(){
+    const frame=screen.querySelector("iframe");
+    if (!cinema.open || !frame || player || !window.YT || !YT.Player) return;
+    let pending=true;
+    let started=false;
+    const openedAt=performance.now();
+
+    function applyDefault(event){
+      if (!pending || !cinema.open || !frame.isConnected) return;
+      const p=event.target;
+      try {
+        if (performance.now()-openedAt>10000 || p.getCurrentTime()>1.5) {
+          pending=false;
+          return;
+        }
+        const options=p.getOptions("captions");
+        if (!options || !options.length) return; // The module can load after onReady.
+        pending=false;
+        // Some player versions do not expose the track option. Leave
+        // YouTube's normal player and controls available in that case.
+        p.setOption("captions","track",{});
+      } catch (_) { /* An unsupported option must never interrupt playback. */ }
+    }
+
+    function firstPlay(event){
+      if (!pending || started || event.data!==YT.PlayerState.PLAYING) return;
+      started=true;
+      applyDefault(event);
+      // Allow for a late caption module, but never reset CC on seek or resume.
+      if (pending) setTimeout(()=>{pending=false;},1200);
+    }
+    try {
+      player=new YT.Player(frame,{
+        host:"https://www.youtube-nocookie.com",
+        events:{onReady:applyDefault,onApiChange:applyDefault,onStateChange:firstPlay}
+      });
+    } catch (_) { /* The existing iframe can play without the API. */ }
+  }
+
+  function loadPlayerAPI(){
+    if (window.YT && YT.Player) { connectCaptionDefault(); return; }
+    if (apiRequested) return;
+    apiRequested=true;
+    window.onYouTubeIframeAPIReady=connectCaptionDefault;
+    const script=document.createElement("script");
+    script.async=true;
+    script.src="https://www.youtube.com/iframe_api";
+    script.onerror=()=>{ apiRequested=false; script.remove(); };
+    document.head.appendChild(script);
+  }
+
   start.addEventListener("click",function(e){
     if(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button!==0) return;
     e.preventDefault();
@@ -1340,12 +1395,20 @@ html:has(#qv-cinema[open]) {overflow:hidden;}
     frame.referrerPolicy="strict-origin-when-cross-origin";
     frame.allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share";
     frame.allowFullscreen=true;
-    frame.src="https://www.youtube-nocookie.com/embed/_x13SeWjKZk?autoplay=1&playsinline=1";
+    frame.src="https://www.youtube-nocookie.com/embed/_x13SeWjKZk?autoplay=1&playsinline=1&cc_load_policy=0&enablejsapi=1&origin="+encodeURIComponent(location.origin);
     cinema.showModal();
     screen.replaceChildren(frame);
+    loadPlayerAPI();
   });
   cinema.querySelector("button").addEventListener("click",()=>cinema.close());
-  cinema.addEventListener("close",()=>{screen.replaceChildren(); start.focus({preventScroll:true});});
+  cinema.addEventListener("close",()=>{
+    if (player) {
+      try { player.destroy(); } catch (_) {}
+      player=null;
+    }
+    screen.replaceChildren();
+    start.focus({preventScroll:true});
+  });
 })();
 </script>
 <nav>
